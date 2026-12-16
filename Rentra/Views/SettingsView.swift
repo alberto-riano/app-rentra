@@ -11,6 +11,9 @@ struct SettingsView: View {
     @AppStorage(AppSettings.graceDaysKey) private var graceDays = 3
     @AppStorage(AppSettings.reminderHourKey) private var reminderHour = 10
     @State private var authorization = UNAuthorizationStatus.notDetermined
+    @State private var confirmsRemovingSamples = false
+
+    private var hasSamples: Bool { properties.contains(where: \.isSample) }
 
     var body: some View {
         NavigationStack {
@@ -37,6 +40,20 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    if hasSamples {
+                        Button("Borrar datos de ejemplo", systemImage: "trash", role: .destructive) { confirmsRemovingSamples = true }
+                    } else {
+                        Button("Cargar datos de ejemplo", systemImage: "wand.and.stars") { loadSamples() }
+                    }
+                } header: {
+                    Text("Datos de ejemplo")
+                } footer: {
+                    Text(hasSamples
+                         ? "Hay tres inmuebles de ejemplo. Al borrarlos se van con sus inquilinos, cobros y gastos; lo que hayas añadido tú se queda."
+                         : "Añade tres inmuebles con inquilinos, cobros (alguno con retraso o pagado en parte) y gastos de este año y el anterior, para ver cómo queda la app. No envían avisos y se borran desde aquí sin tocar tus datos.")
+                }
+
+                Section {
                     Text("Todo se guarda solo en este iPhone. Las fotos de los tickets también.")
                         .foregroundStyle(.secondary)
                 } header: {
@@ -53,6 +70,11 @@ struct SettingsView: View {
             }
             .navigationTitle("Ajustes")
             .task(id: scenePhase) { await refreshAuthorization() }
+            .confirmationDialog("¿Borrar los datos de ejemplo?", isPresented: $confirmsRemovingSamples, titleVisibility: .visible) {
+                Button("Borrar", role: .destructive) { removeSamples() }
+            } message: {
+                Text("Se borran los tres inmuebles de ejemplo con sus inquilinos, cobros y gastos. Tus datos no se tocan.")
+            }
             .onChange(of: graceDays) { reschedule() }
             .onChange(of: reminderHour) { reschedule() }
         }
@@ -70,6 +92,15 @@ struct SettingsView: View {
 
     private func refreshAuthorization() async {
         authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    private func loadSamples() {
+        withAnimation { SampleData.insert(into: context) }
+    }
+
+    private func removeSamples() {
+        withAnimation { SampleData.remove(from: context) }
+        reschedule()
     }
 
     private func reschedule() {

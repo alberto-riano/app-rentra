@@ -33,7 +33,9 @@ El resumen fiscal es una **estimación**: no incluye la amortización del inmueb
 
 ## Probar con datos de ejemplo
 
-En Debug, lanzando la app con el argumento `-muestras` (Xcode > Product > Scheme > Edit Scheme > Run > Arguments) arranca con tres inmuebles de ejemplo en memoria, sin tocar tus datos.
+En **Ajustes > Datos de ejemplo** se cargan tres inmuebles (un piso con hipoteca, un ático por habitaciones a medias y una plaza de garaje) con sus inquilinos, cobros de los últimos meses (alguno con retraso y otro pagado en parte) y gastos típicos de este año y el anterior, varios con foto de ticket. No envían avisos. El mismo botón los borra después, con sus inquilinos, cobros y gastos, sin tocar lo que hayas añadido tú.
+
+En Debug también se puede lanzar la app con el argumento `-muestras` (Xcode > Product > Scheme > Edit Scheme > Run > Arguments) arranca con tres inmuebles de ejemplo en memoria, sin tocar tus datos.
 
 ## Icono
 

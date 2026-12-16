@@ -65,7 +65,8 @@ enum RentNotifier {
         center.removePendingNotificationRequests(withIdentifiers: pending)
         guard AppSettings.remindersEnabled else { return }
 
-        let tenants = (try? context.fetch(FetchDescriptor<Tenant>())) ?? []
+        // Los inquilinos de ejemplo no avisan: solo están para ver cómo queda la app.
+        let tenants = ((try? context.fetch(FetchDescriptor<Tenant>())) ?? []).filter { $0.property?.isSample != true }
         let calendar = Calendar.current
         for reminder in reminders(for: tenants, graceDays: AppSettings.graceDays, hour: AppSettings.reminderHour) {
             let content = UNMutableNotificationContent()

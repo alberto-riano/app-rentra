@@ -164,3 +164,27 @@ struct FormatTests {
         #expect(Format.amount(from: "") == nil)
     }
 }
+
+@MainActor
+struct SampleDataTests {
+    @Test func insertsOnceAndRemovesOnlySamples() throws {
+        let context = try makeContext()
+        let mine = Property(name: "Mi piso")
+        context.insert(mine)
+        let tenant = Tenant(name: "Ana", monthlyRent: 700, startDate: day(2026, 1, 1))
+        context.insert(tenant)
+        tenant.property = mine
+
+        SampleData.insert(into: context, now: day(2026, 12, 16))
+        SampleData.insert(into: context, now: day(2026, 12, 16))
+        #expect(try context.fetchCount(FetchDescriptor<Property>()) == 4)
+        #expect(try context.fetch(FetchDescriptor<RentPayment>()).contains { $0.status(on: day(2026, 12, 16)) == .late })
+        #expect(try context.fetch(FetchDescriptor<Expense>()).contains { $0.receipt != nil })
+
+        SampleData.remove(from: context)
+        #expect(try context.fetch(FetchDescriptor<Property>()).map(\.name) == ["Mi piso"])
+        #expect(try context.fetch(FetchDescriptor<Tenant>()).map(\.name) == ["Ana"])
+        #expect(try context.fetchCount(FetchDescriptor<Expense>()) == 0)
+        #expect(try context.fetch(FetchDescriptor<RentPayment>()).allSatisfy { $0.tenant?.name == "Ana" })
+    }
+}

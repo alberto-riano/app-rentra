@@ -42,6 +42,8 @@ final class Property {
     var ownershipPercent: Decimal
     var notes: String
     var createdAt: Date
+    /// Inmueble de los datos de ejemplo de Ajustes: se borra con ellos.
+    var isSample: Bool = false
 
     @Relationship(deleteRule: .cascade, inverse: \Tenant.property) var tenants: [Tenant] = []
     @Relationship(deleteRule: .cascade, inverse: \Expense.property) var expenses: [Expense] = []

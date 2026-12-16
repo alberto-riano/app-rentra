@@ -216,8 +216,7 @@ struct TenantEditor: View {
 }
 
 #Preview {
-    NavigationStack {
-        TenantDetailView(tenant: Property.samples[0].tenants[0])
-    }
-    .modelContainer(AppDatabase.preview)
+    let container = AppDatabase.preview
+    let tenant = try! container.mainContext.fetch(FetchDescriptor<Tenant>()).first!
+    return NavigationStack { TenantDetailView(tenant: tenant) }.modelContainer(container)
 }
