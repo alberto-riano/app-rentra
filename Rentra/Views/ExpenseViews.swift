@@ -3,14 +3,21 @@ import SwiftData
 import SwiftUI
 
 struct ExpensesView: View {
+    @Environment(\.modelContext) private var context
     @Query(sort: \Expense.date, order: .reverse) private var expenses: [Expense]
     @Query(sort: \Property.createdAt) private var properties: [Property]
+    @Query private var recurring: [RecurringExpense]
     @State private var propertyID: UUID?
     @State private var isAdding = false
 
     private var filtered: [Expense] {
         guard let propertyID else { return expenses }
         return expenses.filter { $0.property?.id == propertyID }
+    }
+
+    private var filteredRecurring: [RecurringExpense] {
+        guard let propertyID else { return recurring }
+        return recurring.filter { $0.property?.id == propertyID }
     }
 
     private var months: [(month: Date, expenses: [Expense])] {
@@ -24,6 +31,18 @@ struct ExpensesView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !properties.isEmpty && !filtered.isEmpty {
+                    Section { hero.heroRow() }
+                }
+                if !properties.isEmpty {
+                    Section {
+                        NavigationLink {
+                            RecurringExpensesView(property: selectedProperty)
+                        } label: {
+                            recurringRow
+                        }
+                    }
+                }
                 ForEach(months, id: \.month) { group in
                     Section {
                         ForEach(group.expenses) { expense in
@@ -45,11 +64,11 @@ struct ExpensesView: View {
                         systemImage: "building.2",
                         description: Text("Los gastos se apuntan en un inmueble. Añade uno en la pestaña Inmuebles.")
                     )
-                } else if filtered.isEmpty {
+                } else if filtered.isEmpty && filteredRecurring.isEmpty {
                     ContentUnavailableView(
                         "Sin gastos",
                         systemImage: "receipt",
-                        description: Text("Apunta el IBI, la comunidad, los seguros o las reparaciones con el botón +, con foto del ticket si la tienes.")
+                        description: Text("Apunta el IBI, la comunidad, los seguros o las reparaciones con el botón +, con foto del ticket si la tienes. Los que se repiten, como la comunidad cada trimestre, se apuntan solos.")
                     )
                 }
             }
@@ -70,7 +89,48 @@ struct ExpensesView: View {
                 }
             }
             .sheet(isPresented: $isAdding) { ExpenseEditor(expense: nil, property: selectedProperty) }
+            .onAppear { RecurringService.generate(in: context) }
         }
+    }
+
+    private var hero: some View {
+        let year = Calendar.current.year(of: .now)
+        let thisYear = filtered.filter { Calendar.current.year(of: $0.date) == year }
+        let total = thisYear.reduce(Decimal(0)) { $0 + $1.amount }
+        let fixed = thisYear.filter { $0.nature == .fixed }.reduce(Decimal(0)) { $0 + $1.amount }
+        let share = total > 0 ? NSDecimalNumber(decimal: fixed / total).doubleValue : 0
+        return HeroCard {
+            HeroAmount(title: "Gastado en \(String(year))", value: Format.money(total))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    HeroMetric(value: Format.shortMoney(fixed), title: "Fijos")
+                    HeroMetric(value: Format.shortMoney(total - fixed), title: "Variables")
+                    HeroMetric(value: Format.shortMoney(RecurringService.annualTotal(filteredRecurring)), title: "Periódicos al año")
+                }
+                HeroProgress(value: share)
+            }
+        }
+    }
+
+    private var recurringRow: some View {
+        let active = filteredRecurring.filter { $0.isActive() }
+        return HStack(spacing: 12) {
+            SymbolBadge(symbol: "repeat", color: .accentColor)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Gastos periódicos").font(.headline)
+                Text(active.isEmpty
+                     ? "Comunidad, seguros, IBI… se apuntan solos"
+                     : active.count == 1 ? "1 activo" : "\(active.count) activos")
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if !active.isEmpty {
+                Text("\(Format.shortMoney(RecurringService.annualTotal(active)))/año")
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -87,10 +147,16 @@ struct ExpenseRow: View {
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 3) {
-                Text(Format.money(expense.amount)).font(.headline).monospacedDigit()
-                if expense.receipt != nil {
-                    Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Con ticket")
+                Text(Format.money(expense.amount)).font(.system(.headline, design: .rounded, weight: .semibold)).monospacedDigit()
+                HStack(spacing: 4) {
+                    if expense.recurring != nil {
+                        Image(systemName: "repeat").accessibilityLabel("Periódico")
+                    }
+                    if expense.receipt != nil {
+                        Image(systemName: "paperclip").accessibilityLabel("Con ticket")
+                    }
                 }
+                .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
@@ -121,6 +187,10 @@ struct ExpenseDetailView: View {
                     Label(expense.category.name, systemImage: expense.category.symbol)
                 }
                 LabeledContent("Inmueble", value: expense.property?.name ?? "")
+                LabeledContent("Tipo", value: expense.nature.name)
+                if let recurring = expense.recurring {
+                    LabeledContent("Se repite", value: recurring.frequency.name)
+                }
                 if !expense.category.isDeductible {
                     Text("Las mejoras no se deducen el año en que se pagan: se amortizan.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -167,6 +237,9 @@ struct ExpenseEditor: View {
     @State private var amount: Decimal?
     @State private var date = Date.now
     @State private var category = ExpenseCategory.repairs
+    @State private var nature = ExpenseCategory.repairs.defaultNature
+    @State private var natureChosen = false
+    @State private var frequency: ExpenseFrequency?
     @State private var concept = ""
     @State private var notes = ""
     @State private var receipt: Data?
@@ -198,6 +271,30 @@ struct ExpenseEditor: View {
                 } footer: {
                     if let hint = category.hint { Text(hint) }
                 }
+                Section {
+                    Picker("Tipo", selection: natureBinding) {
+                        ForEach(ExpenseNature.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if let recurring = expense?.recurring {
+                        LabeledContent("Se repite", value: recurring.frequency.name)
+                    } else {
+                        Picker("Se repite", selection: $frequency) {
+                            Text("No").tag(ExpenseFrequency?.none)
+                            ForEach(ExpenseFrequency.allCases) { Text($0.name).tag(ExpenseFrequency?.some($0)) }
+                        }
+                    }
+                } header: {
+                    Text("Fijo o variable")
+                } footer: {
+                    if expense?.recurring != nil {
+                        Text("Viene de un gasto periódico. Para cambiar el importe de los próximos, ve a Gastos > Gastos periódicos.")
+                    } else if let frequency {
+                        Text("Se apuntará solo \(frequency.everyName) a partir de esta fecha, con el mismo importe. Lo puedes cambiar o parar en Gastos > Gastos periódicos.")
+                    } else {
+                        Text("Para la cuenta de resultados. Fijos: comunidad, IBI, seguros… Variables: reparaciones, imprevistos.")
+                    }
+                }
                 Section("Ticket o factura") {
                     if let receipt, let image = UIImage(data: receipt) {
                         Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 220).frame(maxWidth: .infinity)
@@ -223,6 +320,9 @@ struct ExpenseEditor: View {
                 }
             }
             .onAppear(perform: load)
+            .onChange(of: category) { _, newValue in
+                if !natureChosen { nature = newValue.defaultNature }
+            }
             .onChange(of: photoItem) { _, item in
                 Task {
                     guard let data = try? await item?.loadTransferable(type: Data.self) else { return }
@@ -241,6 +341,8 @@ struct ExpenseEditor: View {
         amount = expense.amount
         date = expense.date
         category = expense.category
+        nature = expense.nature
+        natureChosen = !expense.natureRaw.isEmpty
         concept = expense.concept
         notes = expense.notes
         receipt = expense.receipt
@@ -258,8 +360,25 @@ struct ExpenseEditor: View {
         target.notes = notes.trimmed
         target.receipt = receipt
         target.property = property
+        if natureChosen || !target.natureRaw.isEmpty { target.nature = nature }
+        if let frequency, target.recurring == nil {
+            let recurring = RecurringExpense(amount: amount, category: category, concept: concept.trimmed, frequency: frequency, startDate: date)
+            context.insert(recurring)
+            recurring.natureRaw = natureChosen ? nature.rawValue : category.defaultNature.rawValue
+            recurring.property = property
+            recurring.generatedThrough = date
+            target.recurring = recurring
+            RecurringService.generate(recurring, in: context)
+        }
         try? context.save()
         dismiss()
+    }
+
+    private var natureBinding: Binding<ExpenseNature> {
+        Binding { nature } set: {
+            nature = $0
+            natureChosen = true
+        }
     }
 }
 

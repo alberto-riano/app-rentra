@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 enum AppDatabase {
-    static let schema = Schema([Property.self, Tenant.self, RentPayment.self, Expense.self])
+    static let schema = Schema([Property.self, Tenant.self, RentPayment.self, Expense.self, RecurringExpense.self])
 
     @MainActor static let shared: ModelContainer = {
         do {

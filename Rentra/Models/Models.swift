@@ -47,6 +47,7 @@ final class Property {
 
     @Relationship(deleteRule: .cascade, inverse: \Tenant.property) var tenants: [Tenant] = []
     @Relationship(deleteRule: .cascade, inverse: \Expense.property) var expenses: [Expense] = []
+    @Relationship(deleteRule: .cascade, inverse: \RecurringExpense.property) var recurringExpenses: [RecurringExpense] = []
 
     init(name: String, kind: PropertyKind = .flat, address: String = "", city: String = "", ownershipPercent: Decimal = 100) {
         self.id = UUID()
@@ -261,6 +262,14 @@ enum ExpenseCategory: String, Codable, CaseIterable, Identifiable {
     /// Las mejoras no se deducen el año en que se pagan: aumentan el valor del inmueble y se amortizan.
     var isDeductible: Bool { self != .improvement }
 
+    /// Si suele ser un gasto fijo (se repite y se sabe cuánto es) o variable. Cada gasto lo puede cambiar.
+    var defaultNature: ExpenseNature {
+        switch self {
+        case .taxes, .community, .insurance, .mortgageInterest, .supplies, .management: .fixed
+        case .repairs, .agency, .legal, .improvement, .other: .variable
+        }
+    }
+
     /// Intereses y reparaciones juntos no pueden superar los ingresos del inmueble en el año.
     var isCappedByIncome: Bool { self == .mortgageInterest || self == .repairs }
 
@@ -286,6 +295,10 @@ final class Expense {
     var notes: String
     @Attribute(.externalStorage) var receipt: Data?
     var property: Property?
+    /// «fixed» o «variable». Vacío: lo que toque por la categoría.
+    var natureRaw: String = ""
+    /// El gasto periódico que lo ha creado, si viene de uno.
+    var recurring: RecurringExpense?
 
     init(date: Date = .now, amount: Decimal, category: ExpenseCategory, concept: String = "", property: Property? = nil) {
         self.id = UUID()
@@ -303,5 +316,154 @@ final class Expense {
         set { categoryRaw = newValue.rawValue }
     }
 
+    var nature: ExpenseNature {
+        get { ExpenseNature(rawValue: natureRaw) ?? category.defaultNature }
+        set { natureRaw = newValue.rawValue }
+    }
+
     var title: String { concept.isEmpty ? category.name : concept }
+}
+
+/// Gasto fijo o variable, para la cuenta de resultados.
+enum ExpenseNature: String, Codable, CaseIterable, Identifiable {
+    case fixed, variable
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .fixed: "Fijo"
+        case .variable: "Variable"
+        }
+    }
+
+    var pluralName: String {
+        switch self {
+        case .fixed: "Gastos fijos"
+        case .variable: "Gastos variables"
+        }
+    }
+}
+
+/// Cada cuánto se repite un gasto periódico.
+enum ExpenseFrequency: String, Codable, CaseIterable, Identifiable {
+    case monthly, bimonthly, quarterly, semiannual, annual
+
+    var id: String { rawValue }
+
+    var months: Int {
+        switch self {
+        case .monthly: 1
+        case .bimonthly: 2
+        case .quarterly: 3
+        case .semiannual: 6
+        case .annual: 12
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .monthly: "Mensual"
+        case .bimonthly: "Bimestral"
+        case .quarterly: "Trimestral"
+        case .semiannual: "Semestral"
+        case .annual: "Anual"
+        }
+    }
+
+    /// «cada trimestre»
+    var everyName: String {
+        switch self {
+        case .monthly: "cada mes"
+        case .bimonthly: "cada dos meses"
+        case .quarterly: "cada trimestre"
+        case .semiannual: "cada seis meses"
+        case .annual: "cada año"
+        }
+    }
+}
+
+/// Un gasto que se repite: la comunidad cada trimestre, el seguro cada año…
+/// Cada vez que llega su fecha se apunta solo como un `Expense` normal, que luego se puede cambiar o borrar.
+@Model
+final class RecurringExpense {
+    @Attribute(.unique) var id: UUID
+    var amount: Decimal
+    var categoryRaw: String
+    var concept: String
+    var natureRaw: String = ""
+    var frequencyRaw: String
+    /// Fecha del primer pago. Los siguientes caen el mismo día cada `frequency.months` meses.
+    var startDate: Date
+    /// Último pago, si deja de repetirse.
+    var endDate: Date?
+    /// Hasta qué día ya se han apuntado los gastos. Lo que se borre a mano antes de esa fecha no vuelve.
+    var generatedThrough: Date?
+    var createdAt: Date
+    var property: Property?
+
+    @Relationship(deleteRule: .nullify, inverse: \Expense.recurring) var occurrences: [Expense] = []
+
+    init(amount: Decimal, category: ExpenseCategory, concept: String = "", frequency: ExpenseFrequency, startDate: Date, property: Property? = nil) {
+        self.id = UUID()
+        self.amount = amount
+        self.categoryRaw = category.rawValue
+        self.concept = concept
+        self.frequencyRaw = frequency.rawValue
+        self.startDate = Calendar.current.startOfDay(for: startDate)
+        self.endDate = nil
+        self.generatedThrough = nil
+        self.createdAt = .now
+        self.property = property
+    }
+
+    var category: ExpenseCategory {
+        get { ExpenseCategory(rawValue: categoryRaw) ?? .other }
+        set { categoryRaw = newValue.rawValue }
+    }
+
+    var frequency: ExpenseFrequency {
+        get { ExpenseFrequency(rawValue: frequencyRaw) ?? .monthly }
+        set { frequencyRaw = newValue.rawValue }
+    }
+
+    var nature: ExpenseNature {
+        get { ExpenseNature(rawValue: natureRaw) ?? .fixed }
+        set { natureRaw = newValue.rawValue }
+    }
+
+    var title: String { concept.isEmpty ? category.name : concept }
+
+    /// Lo que cuesta en un año entero.
+    var annualAmount: Decimal { amount * Decimal(12 / frequency.months) }
+
+    func isActive(on date: Date = .now) -> Bool {
+        guard let endDate else { return true }
+        return Calendar.current.startOfDay(for: endDate) >= Calendar.current.startOfDay(for: date)
+    }
+
+    /// Las fechas de pago desde el principio hasta `limit` (incluido), sin pasar del final.
+    func dueDates(through limit: Date, calendar: Calendar = .current) -> [Date] {
+        var last = limit
+        if let endDate {
+            last = min(last, calendar.date(bySettingHour: 23, minute: 59, second: 59, of: endDate) ?? endDate)
+        }
+        var result: [Date] = []
+        for index in 0..<1_200 {
+            guard let date = calendar.date(byAdding: .month, value: index * frequency.months, to: startDate), date <= last else { break }
+            result.append(date)
+        }
+        return result
+    }
+
+    /// Próximo pago que todavía no se ha apuntado.
+    func nextDate(calendar: Calendar = .current) -> Date? {
+        let after = generatedThrough ?? .distantPast
+        for index in 0..<1_200 {
+            guard let date = calendar.date(byAdding: .month, value: index * frequency.months, to: startDate) else { return nil }
+            if let endDate, date > endDate { return nil }
+            if date > after { return date }
+        }
+        return nil
+    }
 }

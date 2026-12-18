@@ -82,8 +82,10 @@ struct MonthlyFlow: Identifiable {
     let income: Decimal
     let expenses: Decimal
     var id: Date { month }
+    var result: Decimal { income - expenses }
 
-    static func year(_ year: Int, properties: [Property], calendar: Calendar = .current) -> [MonthlyFlow] {
+    /// - Parameter includesInvestment: con `false` deja fuera las mejoras, como la cuenta de resultados.
+    static func year(_ year: Int, properties: [Property], includesInvestment: Bool = true, calendar: Calendar = .current) -> [MonthlyFlow] {
         guard let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)) else { return [] }
         return (0..<12).compactMap { offset in
             guard let month = calendar.date(byAdding: .month, value: offset, to: start) else { return nil }
@@ -93,7 +95,8 @@ struct MonthlyFlow: Identifiable {
                 for tenant in property.tenants {
                     if let payment = tenant.payment(forMonth: month) { income += payment.amountDue * share }
                 }
-                for expense in property.expenses where calendar.isDate(expense.date, equalTo: month, toGranularity: .month) {
+                for expense in property.expenses where calendar.isDate(expense.date, equalTo: month, toGranularity: .month)
+                    && (includesInvestment || expense.category != .improvement) {
                     expenses += expense.amount * share
                 }
             }

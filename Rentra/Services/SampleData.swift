@@ -68,11 +68,6 @@ enum SampleData {
             (chamberi, 3, 3, 514.40, .mortgageInterest, "Intereses hipoteca, trimestre", false),
             (chamberi, 11, 15, 412.36, .taxes, "IBI", true),
             (chamberi, 2, 15, 418.90, .taxes, "IBI", true),
-            (chamberi, 13, 1, 255, .community, "Comunidad, trimestre", false),
-            (chamberi, 10, 1, 255, .community, "Comunidad, trimestre", false),
-            (chamberi, 7, 1, 255, .community, "Comunidad, trimestre", false),
-            (chamberi, 4, 1, 255, .community, "Comunidad, trimestre", false),
-            (chamberi, 1, 1, 255, .community, "Comunidad, trimestre", false),
             (chamberi, 5, 21, 85, .repairs, "Fontanero: cambio de grifo", true),
             (chamberi, 2, 8, 120, .repairs, "Revisión de la caldera", true),
             (chamberi, 2, 9, 2, .management, "Comisión de transferencia", false),
@@ -81,8 +76,6 @@ enum SampleData {
             (ruzafa, 10, 15, 296.40, .taxes, "IBI", false),
             (ruzafa, 6, 5, 180, .community, "Comunidad, semestre", false),
             (ruzafa, 0, 5, 180, .community, "Comunidad, semestre", false),
-            (ruzafa, 4, 18, 64.99, .supplies, "Fibra y móvil", false),
-            (ruzafa, 1, 18, 64.99, .supplies, "Fibra y móvil", false),
             (ruzafa, 3, 11, 145, .repairs, "Lavadora: cambio de bomba", true),
             (ruzafa, 7, 25, 95, .insurance, "Seguro de hogar", false),
             (garage, 9, 15, 58.20, .taxes, "IBI", false),
@@ -97,6 +90,18 @@ enum SampleData {
             if hasReceipt { expense.receipt = receipt(concept: concept, amount: amount, date: date) }
             context.insert(expense)
             expense.property = property
+        }
+
+        // Gastos periódicos: se apuntan solos cada vez que toca, hasta hoy.
+        let periodic: [(Property, Int, Int, Decimal, ExpenseCategory, String, ExpenseFrequency)] = [
+            (chamberi, 13, 1, 255, .community, "Comunidad", .quarterly),
+            (ruzafa, 4, 18, 64.99, .supplies, "Fibra y móvil", .monthly),
+        ]
+        for (property, months, day, amount, category, concept, frequency) in periodic {
+            let template = RecurringExpense(amount: amount, category: category, concept: concept, frequency: frequency, startDate: monthsAgo(months, day: day))
+            context.insert(template)
+            template.property = property
+            RecurringService.generate(template, in: context, through: now)
         }
 
         RentService.generatePayments(in: context, through: now)

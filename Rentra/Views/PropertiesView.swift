@@ -10,7 +10,7 @@ struct PropertiesView: View {
         NavigationStack {
             List {
                 if !properties.isEmpty {
-                    Section { totals }
+                    Section { hero.heroRow() }
                 }
                 ForEach(properties) { property in
                     NavigationLink(value: property) { PropertyRow(property: property) }
@@ -40,15 +40,23 @@ struct PropertiesView: View {
         }
     }
 
-    private var totals: some View {
+    private var hero: some View {
         let rented = properties.filter(\.isRented).count
         let rent = properties.reduce(Decimal(0)) { $0 + $1.monthlyRent * $1.ownershipPercent / 100 }
-        return HStack {
-            StatTile(value: "\(properties.count)", title: properties.count == 1 ? "Inmueble" : "Inmuebles")
-            StatTile(value: "\(rented)", title: rented == 1 ? "Alquilado" : "Alquilados")
-            StatTile(value: Format.shortMoney(rent), title: "Renta al mes", color: Theme.income)
+        let occupancy = properties.isEmpty ? 0 : Double(rented) / Double(properties.count)
+        let year = Calendar.current.year(of: .now)
+        let pnl = ProfitAndLoss(properties: properties, year: year)
+        return HeroCard {
+            HeroAmount(title: "Renta al mes", value: Format.money(rent), detail: "Tu parte, según la titularidad")
+            VStack(alignment: .leading, spacing: 10) {
+                HeroProgress(value: occupancy)
+                HStack {
+                    HeroMetric(value: "\(rented) de \(properties.count)", title: "Alquilados")
+                    HeroMetric(value: Format.percent(Decimal(occupancy * 100).rounded(scale: 0)), title: "Ocupación")
+                    HeroMetric(value: Format.shortMoney(pnl.netResult), title: "Resultado \(String(year))")
+                }
+            }
         }
-        .padding(.vertical, 4)
     }
 }
 
@@ -64,9 +72,17 @@ struct PropertyRow: View {
             }
             Spacer(minLength: 0)
             if property.isRented {
-                Text(Format.shortMoney(property.monthlyRent)).font(.headline).monospacedDigit()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(Format.shortMoney(property.monthlyRent))
+                        .font(.system(.headline, design: .rounded, weight: .semibold)).monospacedDigit()
+                    Text("al mes").font(.caption).foregroundStyle(.secondary)
+                }
             } else {
-                Text("Libre").font(.subheadline).foregroundStyle(.secondary)
+                Text("Libre")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.quaternary, in: .capsule)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
@@ -91,7 +107,7 @@ struct PropertyDetailView: View {
     private var year: Int { Calendar.current.year(of: .now) }
 
     var body: some View {
-        let summary = TaxSummary(property: property, year: year)
+        let pnl = ProfitAndLoss(property: property, year: year)
         List {
             Section {
                 LabeledContent("Tipo", value: property.kind.name)
@@ -125,16 +141,20 @@ struct PropertyDetailView: View {
             }
 
             Section {
-                HStack {
-                    StatTile(value: Format.shortMoney(summary.income), title: "Ingresos", color: Theme.income)
-                    StatTile(value: Format.shortMoney(summary.totalSpent), title: "Gastos", color: Theme.expense)
-                    StatTile(value: Format.shortMoney(summary.net), title: "Rendimiento")
+                NavigationLink {
+                    PropertyProfitAndLossView(property: property, year: year)
+                } label: {
+                    HStack {
+                        StatTile(value: Format.shortMoney(pnl.income), title: "Ingresos", color: Theme.income)
+                        StatTile(value: Format.shortMoney(pnl.operatingExpenses + pnl.financial), title: "Gastos", color: Theme.expense)
+                        StatTile(value: Format.shortMoney(pnl.netResult), title: "Resultado", color: Theme.result(pnl.netResult))
+                    }
+                    .padding(.vertical, 4)
                 }
-                .padding(.vertical, 4)
             } header: {
                 Text("En \(String(year))")
             } footer: {
-                Text("Estimación con las rentas del año y los gastos deducibles. Más detalle en Resumen.")
+                Text("Rentas del año menos gastos fijos, variables e intereses. Las mejoras van aparte.")
             }
 
             Section {

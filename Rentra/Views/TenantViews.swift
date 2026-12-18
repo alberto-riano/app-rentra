@@ -5,13 +5,15 @@ struct TenantRow: View {
     let tenant: Tenant
 
     var body: some View {
-        HStack {
+        HStack(spacing: 12) {
+            Avatar(name: tenant.name, isActive: tenant.isActive())
             VStack(alignment: .leading, spacing: 3) {
                 Text(tenant.name).font(.headline)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(Format.shortMoney(tenant.monthlyRent)).monospacedDigit()
+            Text(Format.shortMoney(tenant.monthlyRent))
+                .font(.system(.body, design: .rounded, weight: .semibold)).monospacedDigit()
         }
     }
 

@@ -26,7 +26,7 @@ struct CollectionsView: View {
         NavigationStack {
             List {
                 if !monthPayments.isEmpty {
-                    Section { totals }
+                    Section { hero.heroRow() }
                 }
                 if !arrears.isEmpty {
                     Section {
@@ -78,18 +78,25 @@ struct CollectionsView: View {
         }
     }
 
-    private var totals: some View {
+    private var hero: some View {
         let totals = CollectionTotals(monthPayments)
-        return HStack {
-            StatTile(value: Format.shortMoney(totals.expected), title: "Esperado")
-            StatTile(value: Format.shortMoney(totals.collected), title: "Cobrado", color: Theme.color(PaymentStatus.paid))
-            StatTile(
-                value: Format.shortMoney(totals.outstanding),
-                title: "Falta",
-                color: totals.outstanding > 0 ? Theme.color(PaymentStatus.late) : .secondary
+        let progress = totals.expected > 0 ? NSDecimalNumber(decimal: totals.collected / totals.expected).doubleValue : 0
+        let late = monthPayments.filter { $0.status() == .late }.count + arrears.count
+        return HeroCard {
+            HeroAmount(
+                title: "Cobrado en \(Format.monthName(month))",
+                value: Format.money(totals.collected),
+                detail: "de \(Format.money(totals.expected)) esperados"
             )
+            VStack(alignment: .leading, spacing: 10) {
+                HeroProgress(value: progress)
+                HStack {
+                    HeroMetric(value: Format.percent(Decimal(progress * 100).rounded(scale: 0)), title: "Cobrado")
+                    HeroMetric(value: Format.shortMoney(totals.outstanding), title: "Falta")
+                    HeroMetric(value: "\(late)", title: "Con retraso")
+                }
+            }
         }
-        .padding(.vertical, 4)
     }
 
     private func row(_ payment: RentPayment, showsMonth: Bool) -> some View {

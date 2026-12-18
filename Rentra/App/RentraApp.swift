@@ -11,12 +11,14 @@ struct RentraApp: App {
         WindowGroup {
             RootView()
                 .environment(\.locale, Format.locale)
+                .tint(Color.accentColor)
         }
         .modelContainer(AppDatabase.current)
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             let context = AppDatabase.current.mainContext
             RentService.generatePayments(in: context)
+            RecurringService.generate(in: context)
             Task { await RentNotifier.reschedule(in: context) }
         }
     }

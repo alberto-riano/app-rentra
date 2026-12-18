@@ -139,6 +139,81 @@ struct TaxSummaryTests {
     }
 }
 
+@MainActor
+struct RecurringExpenseTests {
+    @Test func createsEachQuarterOnceAndRespectsDeletions() throws {
+        let context = try makeContext()
+        let property = Property(name: "Piso")
+        context.insert(property)
+        let template = RecurringExpense(amount: 255, category: .community, concept: "Escalera", frequency: .quarterly, startDate: day(2026, 1, 10))
+        context.insert(template)
+        template.property = property
+
+        RecurringService.generate(in: context, through: day(2026, 8, 1))
+        RecurringService.generate(in: context, through: day(2026, 8, 2))
+        #expect(property.expenses.map { calendar.component(.month, from: $0.date) }.sorted() == [1, 4, 7])
+        #expect(property.expenses.allSatisfy { $0.recurring === template && $0.amount == 255 && $0.nature == .fixed })
+
+        // Lo que se borra a mano no vuelve; lo siguiente llega con el importe nuevo.
+        if let april = property.expenses.first(where: { calendar.component(.month, from: $0.date) == 4 }) {
+            context.delete(april)
+        }
+        try context.save()
+        template.amount = 270
+        RecurringService.generate(in: context, through: day(2026, 12, 31))
+        let amounts = property.expenses.sorted { $0.date < $1.date }.map(\.amount)
+        #expect(amounts == [255, 255, 270])
+        #expect(template.annualAmount == 1_080)
+    }
+
+    @Test func stopsAtTheEndDate() throws {
+        let context = try makeContext()
+        let template = RecurringExpense(amount: 40, category: .supplies, frequency: .monthly, startDate: day(2026, 1, 5))
+        template.endDate = day(2026, 3, 5)
+        context.insert(template)
+
+        RecurringService.generate(in: context, through: day(2026, 12, 1))
+
+        #expect(template.occurrences.count == 3)
+        #expect(template.nextDate() == nil)
+        #expect(!template.isActive(on: day(2026, 4, 1)))
+    }
+}
+
+@MainActor
+struct ProfitAndLossTests {
+    @Test func separatesFixedVariableFinancialAndInvestment() throws {
+        let context = try makeContext()
+        let property = Property(name: "Piso", ownershipPercent: 50)
+        context.insert(property)
+        let tenant = Tenant(name: "Lucía", monthlyRent: 1_000, startDate: day(2026, 1, 1))
+        context.insert(tenant)
+        tenant.property = property
+        RentService.generatePayments(in: context, through: day(2026, 12, 1))
+
+        let items: [(Decimal, ExpenseCategory, ExpenseNature?)] = [
+            (1_000, .community, nil), (400, .insurance, nil), (600, .repairs, nil),
+            (200, .supplies, .variable), (1_200, .mortgageInterest, nil), (3_000, .improvement, nil),
+        ]
+        for (amount, category, nature) in items {
+            let expense = Expense(date: day(2026, 5, 1), amount: amount, category: category)
+            context.insert(expense)
+            expense.property = property
+            if let nature { expense.nature = nature }
+        }
+
+        let pnl = ProfitAndLoss(property: property, year: 2026)
+        #expect(pnl.income == 6_000)
+        #expect(pnl.fixedTotal == 700)
+        #expect(pnl.variableTotal == 400)
+        #expect(pnl.operatingResult == 4_900)
+        #expect(pnl.financial == 600)
+        #expect(pnl.netResult == 4_300)
+        #expect(pnl.investment == 1_500)
+        #expect(pnl.afterInvestment == 2_800)
+    }
+}
+
 struct ReminderTests {
     @Test func remindsOnDueDayAndAfterGraceUnlessPaid() {
         let tenant = Tenant(name: "Lucía", monthlyRent: 900, dueDay: 5, startDate: day(2026, 1, 1))
