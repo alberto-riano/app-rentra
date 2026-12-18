@@ -263,3 +263,72 @@ struct SampleDataTests {
         #expect(try context.fetch(FetchDescriptor<RentPayment>()).allSatisfy { $0.tenant?.name == "Ana" })
     }
 }
+
+@MainActor
+struct AmortizationTests {
+    private func rentedProperty(_ context: ModelContext, ownership: Decimal = 100, from start: Date) -> Property {
+        let property = Property(name: "Piso", ownershipPercent: ownership)
+        context.insert(property)
+        let tenant = Tenant(name: "Lucía", monthlyRent: 1_000, startDate: start)
+        context.insert(tenant)
+        tenant.property = property
+        RentService.generatePayments(in: context, through: day(2026, 12, 1))
+        return property
+    }
+
+    @Test func baseIsTheGreaterOfCostShareAndCadastralConstruction() {
+        let byCost = Property(name: "A")
+        byCost.acquisitionCost = 100_000
+        byCost.cadastralValue = 50_000
+        byCost.cadastralConstructionValue = 20_000
+        #expect(TaxSummary.amortizationBase(of: byCost) == 40_000)
+
+        let byCadastre = Property(name: "B")
+        byCadastre.acquisitionCost = 30_000
+        byCadastre.cadastralValue = 100_000
+        byCadastre.cadastralConstructionValue = 60_000
+        #expect(TaxSummary.amortizationBase(of: byCadastre) == 60_000)
+
+        let incomplete = Property(name: "C")
+        incomplete.acquisitionCost = 100_000
+        #expect(TaxSummary.amortizationBase(of: incomplete) == nil)
+    }
+
+    @Test func prorratesByRentedMonthsAndOwnership() throws {
+        let context = try makeContext()
+        let property = rentedProperty(context, ownership: 50, from: day(2026, 7, 1))
+        property.acquisitionCost = 100_000
+        property.cadastralValue = 50_000
+        property.cadastralConstructionValue = 20_000
+
+        // Base 40.000 · 3 % = 1200 al año; 6 meses alquilado → 600; la mitad es tuya → 300.
+        let summary = TaxSummary(property: property, year: 2026)
+        #expect(summary.hasAcquisitionData)
+        #expect(summary.buildingAmortization == 300)
+        #expect(summary.income == 3_000)
+        #expect(summary.net == 2_700)
+
+        // Comprado en septiembre: solo cuentan de septiembre a diciembre → 1200 · 4/12 · 50 % = 200.
+        property.acquisitionDate = day(2026, 9, 15)
+        #expect(TaxSummary(property: property, year: 2026).buildingAmortization == 200)
+    }
+
+    @Test func amortizesLastYearsImprovementsButNotThisYears() throws {
+        let context = try makeContext()
+        let property = rentedProperty(context, from: day(2025, 1, 1))
+        for (date, amount) in [(day(2025, 4, 1), Decimal(10_000)), (day(2026, 4, 1), 5_000)] {
+            let expense = Expense(date: date, amount: amount, category: .improvement)
+            context.insert(expense)
+            expense.property = property
+        }
+
+        let summary = TaxSummary(property: property, year: 2026)
+        #expect(!summary.hasAcquisitionData)
+        #expect(summary.buildingAmortization == 0)
+        #expect(summary.improvementAmortization == 300)
+        #expect(summary.improvements == 5_000)
+        #expect(summary.net == 11_700)
+        // La PyG no cambia: la amortización no sale de caja.
+        #expect(ProfitAndLoss(properties: [property], year: 2026).investment == 5_000)
+    }
+}

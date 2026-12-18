@@ -44,6 +44,13 @@ final class Property {
     var createdAt: Date
     /// Inmueble de los datos de ejemplo de Ajustes: se borra con ellos.
     var isSample: Bool = false
+    /// Lo que costó comprarlo: precio más notaría, registro e impuestos (ITP o IVA). Para la amortización.
+    var acquisitionCost: Decimal? = nil
+    /// Valor catastral total, del recibo del IBI.
+    var cadastralValue: Decimal? = nil
+    /// Parte del valor catastral que corresponde a la construcción. El suelo no se amortiza.
+    var cadastralConstructionValue: Decimal? = nil
+    var acquisitionDate: Date? = nil
 
     @Relationship(deleteRule: .cascade, inverse: \Tenant.property) var tenants: [Tenant] = []
     @Relationship(deleteRule: .cascade, inverse: \Expense.property) var expenses: [Expense] = []

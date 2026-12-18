@@ -25,6 +25,10 @@ enum SampleData {
         // Piso alquilado entero, con hipoteca: una inquilina que paga siempre.
         let chamberi = Property(name: "Piso Chamberí", kind: .flat, address: "Calle de Fuencarral 120, 3º B", city: "Madrid")
         chamberi.notes = "Ref. catastral 0847106VK4704F0012XY. Administrador: Fincas Arapiles, 91 445 22 10."
+        chamberi.acquisitionCost = 245_000
+        chamberi.cadastralValue = 98_000
+        chamberi.cadastralConstructionValue = 58_800
+        chamberi.acquisitionDate = calendar.date(byAdding: .year, value: -8, to: thisMonth)
         let lucia = Tenant(name: "Lucía Martín", monthlyRent: 1_150, dueDay: 5, startDate: monthsAgo(27))
         lucia.phone = "612 345 678"
         lucia.email = "lucia.martin@example.com"
@@ -34,6 +38,10 @@ enum SampleData {
         // Ático alquilado por habitaciones, a medias con otra persona.
         let ruzafa = Property(name: "Ático Ruzafa", kind: .flat, address: "Carrer de Sueca 32, 6º", city: "Valencia", ownershipPercent: 50)
         ruzafa.notes = "A medias con mi hermana. Se alquila por habitaciones."
+        ruzafa.acquisitionCost = 180_000
+        ruzafa.cadastralValue = 72_000
+        ruzafa.cadastralConstructionValue = 39_600
+        ruzafa.acquisitionDate = calendar.date(byAdding: .year, value: -5, to: thisMonth)
         let marta = Tenant(name: "Marta Gil", monthlyRent: 520, dueDay: 1, startDate: monthsAgo(15))
         marta.phone = "634 112 908"
         marta.deposit = 520

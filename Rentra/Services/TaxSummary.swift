@@ -4,8 +4,9 @@ import Foundation
 ///
 /// Sigue las reglas generales del rendimiento del capital inmobiliario: ingresos de las rentas del año
 /// (aunque alguna esté sin cobrar), gastos deducibles y el límite de intereses y reparaciones,
-/// que juntos no pueden superar los ingresos. Todo se reparte según el porcentaje de titularidad.
-/// No incluye amortización, reducciones por vivienda habitual ni imputación de rentas de los días vacío.
+/// que juntos no pueden superar los ingresos, y la amortización del inmueble y de las mejoras de años anteriores.
+/// Todo se reparte según el porcentaje de titularidad.
+/// No incluye la amortización del mobiliario, reducciones por vivienda habitual ni imputación de rentas de los días vacío.
 struct TaxSummary {
     struct Line: Identifiable {
         let category: ExpenseCategory
@@ -24,6 +25,15 @@ struct TaxSummary {
     let expenseCount: Int
     /// Gastos sin foto del ticket o factura.
     let missingReceipts: Int
+    /// Si el inmueble tiene los datos de compra y catastro que hacen falta para amortizarlo.
+    let hasAcquisitionData: Bool
+    /// Amortización del inmueble en el año, tu parte.
+    let buildingAmortization: Decimal
+    /// Amortización de las mejoras de años anteriores, tu parte.
+    let improvementAmortization: Decimal
+
+    /// Porcentaje anual de amortización de inmuebles y mejoras.
+    static let amortizationRate: Decimal = 0.03
 
     init(property: Property, year: Int, calendar: Calendar = .current) {
         self.year = year
@@ -43,6 +53,42 @@ struct TaxSummary {
             guard let items = byCategory[category] else { return nil }
             return Line(category: category, amount: items.reduce(0) { $0 + $1.amount } * share)
         }
+
+        // Amortización: el 3 % anual, solo por la parte del año en que estuvo alquilado. Como aproximación
+        // a los días, se cuentan los meses del año con alguna mensualidad devengada (y, si se sabe,
+        // desde el mes de compra), divididos entre 12.
+        let acquisitionMonth = property.acquisitionDate.flatMap { calendar.dateInterval(of: .month, for: $0)?.start }
+        let rentedMonths = Set(payments.filter { $0.amountDue > 0 }.compactMap { calendar.dateInterval(of: .month, for: $0.month)?.start })
+            .filter { month in acquisitionMonth.map { month >= $0 } ?? true }
+        let rentedMonthCount = Decimal(rentedMonths.count)
+
+        let base = TaxSummary.amortizationBase(of: property)
+        hasAcquisitionData = base != nil
+        buildingAmortization = (base ?? 0) * TaxSummary.amortizationRate * rentedMonthCount / 12 * share
+
+        // Las mejoras se amortizan desde el año siguiente al que se pagan, hasta completar su importe.
+        let pastImprovements = property.expenses.filter {
+            guard $0.category == .improvement else { return false }
+            let paidIn = calendar.year(of: $0.date)
+            return paidIn < year && Decimal(year - paidIn) * TaxSummary.amortizationRate <= 1
+        }
+        improvementAmortization = pastImprovements.reduce(Decimal(0)) { $0 + $1.amount }
+            * TaxSummary.amortizationRate * rentedMonthCount / 12 * share
+    }
+
+    /// Base de la amortización: el mayor entre el coste de compra que corresponde a la construcción
+    /// (en la proporción del valor catastral) y el valor catastral de la construcción. El suelo no se amortiza.
+    /// `nil` si falta alguno de los datos.
+    static func amortizationBase(of property: Property) -> Decimal? {
+        guard let cost = property.acquisitionCost, let cadastral = property.cadastralValue,
+              let construction = property.cadastralConstructionValue,
+              cost > 0, cadastral > 0, construction > 0 else { return nil }
+        return max(cost * construction / cadastral, construction)
+    }
+
+    /// Amortización anual del inmueble si está alquilado todo el año, del inmueble entero (sin titularidad).
+    static func yearlyAmortization(of property: Property) -> Decimal? {
+        amortizationBase(of: property).map { $0 * amortizationRate }
     }
 
     private func total(where include: (ExpenseCategory) -> Bool) -> Decimal {
@@ -68,8 +114,11 @@ struct TaxSummary {
     /// Mejoras: no se deducen este año, se amortizan.
     var improvements: Decimal { total { !$0.isDeductible } }
 
-    /// Rendimiento neto estimado: ingresos menos gastos deducibles. Puede ser negativo.
-    var net: Decimal { income - deductible }
+    /// Amortización del año: inmueble y mejoras de años anteriores. No cuenta para el límite de intereses y reparaciones.
+    var amortization: Decimal { buildingAmortization + improvementAmortization }
+
+    /// Rendimiento neto estimado: ingresos menos gastos deducibles y amortización. Puede ser negativo.
+    var net: Decimal { income - deductible - amortization }
 
     var isOwnedOutright: Bool { share == 1 }
 
@@ -123,8 +172,11 @@ extension TaxSummary {
             text += "Mejoras no deducidas este año (se amortizan): \(Format.money(improvements))\n"
         }
         text += "\nGastos deducibles: \(Format.money(deductible))"
+        if buildingAmortization > 0 { text += "\nAmortización del inmueble (3 %): \(Format.money(buildingAmortization))" }
+        if improvementAmortization > 0 { text += "\nAmortización de mejoras de años anteriores: \(Format.money(improvementAmortization))" }
+        if !hasAcquisitionData { text += "\nAmortización del inmueble: faltan los datos de compra y catastro" }
         text += "\nRendimiento neto estimado: \(Format.money(net))"
-        text += "\n\nEstimación sin amortización ni reducciones. No sustituye a la declaración ni a un asesor."
+        text += "\n\nEstimación sin amortización del mobiliario ni reducciones. No sustituye a la declaración ni a un asesor."
         return text
     }
 }

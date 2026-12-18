@@ -134,7 +134,7 @@ struct SummaryView: View {
 
     private func taxHero(_ summaries: [TaxSummary]) -> some View {
         let income = summaries.reduce(Decimal(0)) { $0 + $1.income }
-        let deductible = summaries.reduce(Decimal(0)) { $0 + $1.deductible }
+        let deductible = summaries.reduce(Decimal(0)) { $0 + $1.deductible + $1.amortization }
         let net = summaries.reduce(Decimal(0)) { $0 + $1.net }
         let missing = summaries.reduce(0) { $0 + $1.missingReceipts }
         return HeroCard {
@@ -356,7 +356,7 @@ struct PropertySummaryRow: View {
             HStack {
                 Text("Ingresos \(Format.shortMoney(summary.income))").foregroundStyle(Theme.income)
                 Text("·").foregroundStyle(.secondary)
-                Text("Deducible \(Format.shortMoney(summary.deductible))").foregroundStyle(Theme.expense)
+                Text("Deducible \(Format.shortMoney(summary.deductible + summary.amortization))").foregroundStyle(Theme.expense)
             }
             .font(.subheadline)
             if summary.missingReceipts > 0 {
@@ -424,14 +424,29 @@ struct PropertySummaryView: View {
 
             Section {
                 LabeledContent("Gastos deducibles", value: Format.money(summary.deductible))
+                if summary.buildingAmortization > 0 {
+                    LabeledContent("Amortización del inmueble (3 %)", value: Format.money(summary.buildingAmortization))
+                } else if !summary.hasAcquisitionData {
+                    LabeledContent("Amortización del inmueble") {
+                        Text("Faltan datos").foregroundStyle(.secondary)
+                    }
+                }
+                if summary.improvementAmortization > 0 {
+                    LabeledContent("Amortización de mejoras", value: Format.money(summary.improvementAmortization))
+                }
                 if summary.improvements > 0 {
-                    LabeledContent("Mejoras (se amortizan)", value: Format.money(summary.improvements))
+                    LabeledContent("Mejoras de este año (se amortizan desde el próximo)", value: Format.money(summary.improvements))
                 }
                 StatementRow(title: "Rendimiento neto estimado", amount: summary.net, style: .total)
             } header: {
                 Text("Resultado")
             } footer: {
-                Text(TaxSummary.disclaimer)
+                VStack(alignment: .leading, spacing: 8) {
+                    if !summary.hasAcquisitionData {
+                        Text("Para calcular la amortización del inmueble, rellena el coste de compra y el valor catastral en la ficha del inmueble (Editar > Compra y catastro).")
+                    }
+                    Text(TaxSummary.disclaimer)
+                }
             }
 
             if summary.missingReceipts > 0 {
@@ -455,7 +470,7 @@ struct PropertySummaryView: View {
 }
 
 extension TaxSummary {
-    static let disclaimer = "Es una estimación para preparar la renta, no la declaración. No incluye la amortización del inmueble ni de los muebles, las reducciones por alquiler de vivienda ni la imputación de rentas de los días que estuvo vacío. Revísalo en Renta WEB o con tu asesor."
+    static let disclaimer = "Es una estimación para preparar la renta, no la declaración. Incluye la amortización del inmueble (3 %) y de las mejoras de años anteriores, pero no la del mobiliario, las reducciones por alquiler de vivienda ni la imputación de rentas de los días que estuvo vacío. Revísalo en Renta WEB o con tu asesor."
 }
 
 #Preview {

@@ -117,6 +117,9 @@ struct PropertyDetailView: View {
                 if property.ownershipPercent != 100 {
                     LabeledContent("Titularidad", value: Format.percent(property.ownershipPercent))
                 }
+                if let yearly = TaxSummary.yearlyAmortization(of: property) {
+                    LabeledContent("Amortización al año", value: Format.money(yearly * min(max(property.ownershipPercent, 0), 100) / 100))
+                }
                 if !property.notes.isEmpty {
                     Text(property.notes).foregroundStyle(.secondary)
                 }
@@ -209,6 +212,10 @@ struct PropertyEditor: View {
     @State private var city = ""
     @State private var ownership: Decimal = 100
     @State private var notes = ""
+    @State private var acquisitionCost: Decimal?
+    @State private var cadastralValue: Decimal?
+    @State private var cadastralConstructionValue: Decimal?
+    @State private var acquisitionDate: Date?
 
     var body: some View {
         NavigationStack {
@@ -234,6 +241,16 @@ struct PropertyEditor: View {
                 } footer: {
                     Text("Qué parte del inmueble es tuya. Si es a medias con otra persona, pon 50: el resumen fiscal te asigna esa parte de ingresos y gastos.")
                 }
+                Section {
+                    AmountField("Coste de compra", amount: $acquisitionCost)
+                    AmountField("Valor catastral", amount: $cadastralValue)
+                    AmountField("De ello, construcción", amount: $cadastralConstructionValue)
+                    OptionalDatePicker(title: "Fecha de compra", date: $acquisitionDate)
+                } header: {
+                    Text("Compra y catastro")
+                } footer: {
+                    Text("El coste es el precio de la escritura más notaría, registro e impuestos de la compra. El valor catastral y su parte de construcción vienen en el recibo del IBI. Sirven para la amortización del 3 % anual en la renta.")
+                }
                 Section("Notas") {
                     TextField("Referencia catastral, administrador, llaves…", text: $notes, axis: .vertical).lineLimit(3...)
                 }
@@ -258,6 +275,10 @@ struct PropertyEditor: View {
         city = property.city
         ownership = property.ownershipPercent
         notes = property.notes
+        acquisitionCost = property.acquisitionCost
+        cadastralValue = property.cadastralValue
+        cadastralConstructionValue = property.cadastralConstructionValue
+        acquisitionDate = property.acquisitionDate
     }
 
     private func save() {
@@ -269,6 +290,10 @@ struct PropertyEditor: View {
         target.city = city.trimmed
         target.ownershipPercent = min(max(ownership, 0), 100)
         target.notes = notes.trimmed
+        target.acquisitionCost = acquisitionCost.flatMap { $0 > 0 ? $0 : nil }
+        target.cadastralValue = cadastralValue.flatMap { $0 > 0 ? $0 : nil }
+        target.cadastralConstructionValue = cadastralConstructionValue.flatMap { $0 > 0 ? $0 : nil }
+        target.acquisitionDate = acquisitionDate
         try? context.save()
         dismiss()
     }
